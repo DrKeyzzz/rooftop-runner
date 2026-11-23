@@ -1492,7 +1492,7 @@ function newRun(o) {
     halves: 6, score: 0, streak: 0, bestStreak: 0, level: 0, topBpm: 0, chase: newChase(),
     held: new Map(), down: new Set(), popups: [], extras: [], banner: null, ouch: -99, nextClick: null, loop: null, clean: 0,
     stats: { cats: {}, pitches: {}, offsets: [], attacks: 0, hits: 0, wrong: 0, miss: 0, extra: 0, early: 0 },
-    gotInput: false, heardCheck: false, silent: 0, warmLeft: !o.demo && !store.get('rooftop:warmed', false) ? 4 : 0,
+    gotInput: false, heardCheck: false, silent: 0, warmLeft: !o.demo && !store.get('rooftop:warmed', false) ? 4 : 0, warmExtras: 0,
   });
   if (G.demo) { G.aB = 0; G.aMs = performance.now(); }
   layout();
@@ -2514,7 +2514,8 @@ function press(src, pitch, ts) {
       // (measured from the last note that counted, so fast spamming can't hide behind it).
       // One near-miss tap per note is forgiven (just outside its window, the note counts as a Miss anyway), so a little-late honest tap isn't charged twice.
       // 2026-11-23: the bounce grace is used up by one tap (so it can't be chained), and the near-miss grace only applies when no played note was in reach.
-      const bounce = G.lastHit != null && ts - G.lastHit < 150, warm = G.attacks.some(a => a.warm && !a.j);
+      // 2026-11-23 (David spammed a first-ever run): the warm-up forgives at most 2 extra taps, then they cost lights like any other.
+      const bounce = G.lastHit != null && ts - G.lastHit < 150, warm = G.attacks.some(a => a.warm && !a.j) && ++G.warmExtras <= 2;
       if (bounce) G.lastHit = null;
       const near = !spamTap && G.attacks.find(a => (!a.j || a.j === 'M') && !a.nearUsed && Math.abs(tt - a.b) <= 2.25 * wb);
       if (near) near.nearUsed = true;
