@@ -224,6 +224,11 @@ kbd { font: 600 13px var(--f-ui); border: 1px solid var(--edge); border-bottom-w
 .stat { display: flex; flex-direction: column; min-width: 0; }
 .stat .k { font-size: 12px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--haze); white-space: nowrap; }
 .stat .v { font-family: var(--f-display); font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lvl-stat .v { font-size: 36px; color: var(--amber); }
+.lvl-stat .k { color: var(--chalk); }
+.rungs { display: flex; gap: 4px; margin-top: 4px; }
+.rungs i { width: 22px; height: 6px; border-radius: 3px; background: var(--edge); }
+.rungs i.on { background: var(--amber); }
 .stat .v small { font-family: var(--f-ui); font-size: 15px; font-weight: 600; color: var(--haze); margin-left: 4px; }
 .v.mult { color: var(--amber); }
 .lights { display: flex; gap: 8px; padding-top: 4px; }
@@ -874,7 +879,8 @@ html:not([data-skin="classic"]) .skin-pop { border-color: var(--edge); box-shado
     <div class="hud game-only" aria-label="Scoreboard">
       <div class="stat"><span class="k">Score</span><span class="v" id="hud-score">0</span></div>
       <div class="stat"><span class="k">Streak</span><span class="v mult" id="hud-mult">×1</span></div>
-      <div class="stat"><span class="k" id="hud-level">Level 1 · Downtown</span><span class="v"><span id="hud-bpm">72</span><small>BPM</small></span></div>
+      <div class="stat lvl-stat"><span class="k" id="hud-tier">Easy</span><span class="v" id="hud-lvl">Level 1</span><span class="rungs" id="hud-rungs" aria-hidden="true"></span></div>
+      <div class="stat"><span class="k" id="hud-level">Downtown</span><span class="v"><span id="hud-bpm">72</span><small>BPM</small></span></div>
       <div class="stat" id="hud-lights-cell"><span class="k">Lights</span><div class="lights" id="hud-lights" aria-label="Lights left"><span class="sign"></span><span class="sign"></span><span class="sign"></span></div></div>
     </div>
     <div class="top-actions">
@@ -954,7 +960,7 @@ html:not([data-skin="classic"]) .skin-pop { border-color: var(--edge); box-shado
     </div>
     <div class="setup-grid">
       <fieldset class="tiles four">
-        <legend>Difficulty</legend>
+        <legend>Start on</legend>
         <input type="radio" name="diff" id="diff-easy" value="easy" checked><label for="diff-easy"><b>Easy</b><span>Quarter, half and whole notes, a few quarter rests · C to G · starts at 72 BPM</span></label>
         <input type="radio" name="diff" id="diff-medium" value="medium"><label for="diff-medium"><b>Medium</b><span>Adds pairs of eighth notes and half rests · whole staff · 80 BPM</span></label>
         <input type="radio" name="diff" id="diff-hard" value="hard"><label for="diff-hard"><b>Hard</b><span>Adds dotted rhythms, sixteenth-note patterns, triplets, eighth rests and ties · ledger lines and ♯ ♭ · new key each level from Level 3 · 76 BPM</span></label>
@@ -1147,7 +1153,7 @@ html:not([data-skin="classic"]) .skin-pop { border-color: var(--edge); box-shado
     </fieldset>
     <form class="filters" id="board-filters" onsubmit="return false">
       <fieldset>
-        <legend>Difficulty</legend>
+        <legend>Started on</legend>
         <div class="seg">
           <input type="radio" name="bdiff" id="bdiff-all" value="all" checked><label for="bdiff-all">All</label>
           <input type="radio" name="bdiff" id="bdiff-easy" value="easy"><label for="bdiff-easy">Easy</label>
@@ -1698,8 +1704,9 @@ function beatAt(ms) {
 function reanchor(b, ms) { G.aB = b; G.aMs = ms; G.nextClick = null; }
 
 /* ---------- writing the music, one bar at a time ---------- */
-const isKeyChangeBar = k => DIFFS[G.diff].keyed && !rhythmView() && levelOfBar(k) >= 2 && k === firstBar(levelOfBar(k));
-const keyedBar = k => DIFFS[G.diff].keyed && !rhythmView() && levelOfBar(k) >= 2;
+// a new key signature each level once the run is on Hard or above (and past Level 2)
+const keyedBar = k => !rhythmView() && levelOfBar(k) >= 2 && tierOf(levelOfBar(k)) >= 2;
+const isKeyChangeBar = k => keyedBar(k) && k === firstBar(levelOfBar(k));
 // Expert deals keys from a shuffled deck: every key once before any repeats, never the same key twice in a row
 function levelKey(L) {
   if (G.levelKeys[L]) return G.levelKeys[L];
@@ -1714,7 +1721,7 @@ function levelKey(L) {
 }
 // Live parts sit in the instrument's home key (concert B♭ for band, D for strings); other styles read in C
 const barKey = k => keyedBar(k) ? levelKey(levelOfBar(k)) : isLive() && !G.inst.perc ? G.inst.home : 'C';
-const maxSig = () => DIFFS[G.diff].keyed && !rhythmView() ? 5 : isLive() && !G.inst.perc ? Math.abs(G.inst.sig) : 0;
+const maxSig = () => (DIFFS[G.diff].keyed || climbs()) && !rhythmView() ? 5 : isLive() && !G.inst.perc ? Math.abs(G.inst.sig) : 0;
 const rangeOf = () => isLive() && !G.inst.perc ? liveRange(G.inst, effNow().name) : effNow().range[G.clef];
 
 function pick(weights) {
@@ -1727,10 +1734,18 @@ function pick(weights) {
 // every 4 levels it reaches the next difficulty's rhythms, range, leaps and accidentals, blending in between.
 // Easy: Level 5 ≈ Medium, Level 9 ≈ Hard, Level 13 ≈ Expert. Past Expert, more chromatic notes and ties.
 const ORDER = ['easy', 'medium', 'hard', 'expert'], CLIMB_LEVELS = 4;
+// The ladder (2026-12-16): every level is a rung, every 4 rungs a tier. The Difficulty menu picks where a run starts;
+// Levels runs climb: Easy L1-4, Medium L5-8, Hard L9-12, Expert L13-16, Master from L17. Practice stays on its tier.
+const TIER_NAMES = ['Easy', 'Medium', 'Hard', 'Expert', 'Master'], START_RUNG = { easy: 0, medium: 4, hard: 8, expert: 12 };
+const climbs = () => G.mode === 'levels' && !G.custom;
+const rungOf = L => (START_RUNG[G.diff] || 0) + (climbs() ? Math.max(0, L) : 0);
+const tierOf = L => Math.min(4, Math.floor(rungOf(L) / 4));
+const tierName = L => TIER_NAMES[tierOf(L)];
+// a posted run's tier (runs from before the ladder keep their difficulty's name)
+const runTier = r => r.at && r.at >= '2026-12-16' && START_RUNG[r.diff] != null ? TIER_NAMES[Math.min(4, Math.floor((START_RUNG[r.diff] + (r.level || 1) - 1) / 4))] : (DIFFS[r.diff] ? DIFFS[r.diff].title : '');
 const CHROM = [0, .07, .14, .22];   // how often a chromatic note (passing or neighbour, resolving by half step) appears at each difficulty
 function effDiff(L) {
-  const base = ORDER.indexOf(G.diff), climb = G.mode === 'levels' && !G.custom ? Math.max(0, L) / CLIMB_LEVELS : 0;
-  const e = Math.min(3, base + climb), over = Math.max(0, base + climb - 3);
+  const r = rungOf(L) / CLIMB_LEVELS, e = Math.min(3, r), over = Math.max(0, r - 3);
   const i = Math.floor(e), f = e - i, A = DIFFS[ORDER[i]], B = DIFFS[ORDER[Math.min(3, i + 1)]];
   const w = {};
   for (const tk of new Set([...Object.keys(A.w), ...Object.keys(B.w)])) w[tk] = (A.w[tk] || 0) * (1 - f) + (B.w[tk] || 0) * f;
@@ -2523,7 +2538,7 @@ function drawOneBanner(slot, yFrac) {
   const dur = b.dur || 4, age = G.v - b.at; if (age > dur || age < 0) { if (age > dur) G[slot] = null; return; }
   ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, age * 3, (dur - age) * 1.5)); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const cx = (PL + W) / 2, cy = skyBot * yFrac;
-  const big = b.bonus ? 3.2 + Math.sin(age * 14) * .25 : 1.9, col = b.bonus ? C.amber : C.neon;
+  const big = b.bonus || b.promo ? 3.2 + Math.sin(age * 14) * .25 : 2.7, col = b.bonus || b.promo ? C.amber : C.neon;
   ctx.font = `${F.dw} ${Math.min(g * big, (W - PL) / (b.text.length * .7))}px ${F.display}`; ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = glow(b.bonus ? 34 : 22);
   ctx.fillText(b.text, cx, cy);
   ctx.shadowBlur = 0; ctx.font = `700 ${g * 1.1}px ${F.ui}`; ctx.fillStyle = C.chalk;
@@ -2779,7 +2794,9 @@ function levelTick() {
     if (isKeyChangeBar(firstBar(L))) bits.push(`Key of ${keyName(levelKey(L))} major`);
     if (G.style === 'rhythm') bits.push(`new chord: ${chordFor(L).name}`);
     if (countBars()) bits.push('count: 1 2 3 4');
-    G.banner = { at: G.v, dur: countBars() ? countBars() * 4 : 4, text: `LEVEL ${levelWord(L + 1)}`, sub: bits.join(' · ') };
+    const promoted = tierOf(L) > tierOf(L - 1);
+    G.banner = { at: G.v, dur: countBars() ? countBars() * 4 : 4, text: promoted ? `PROMOTED TO ${tierName(L).toUpperCase()}!` : `LEVEL ${levelWord(L + 1)}`, sub: (promoted ? `Level ${L + 1} · ` : `${tierName(L)} · `) + bits.join(' · '), promo: promoted };
+    if (promoted) { if (isLive() && MIC.on && !settings.liveHeadphones) sfx.level(); else jackpot(); }
   }
   G.topBpm = Math.max(G.topBpm, bpmAt(Math.max(0, G.v)));
 }
@@ -2804,7 +2821,11 @@ function frame() {
       hudCache = key;
       $('hud-score').textContent = G.score.toLocaleString();
       $('hud-mult').innerHTML = `×${mult()}<small>${G.streak} in a row</small>`;
-      $('hud-level').textContent = `Level ${L + 1} · ${hoodOf(L)}`;
+      $('hud-level').textContent = hoodOf(L);
+      $('hud-lvl').textContent = `Level ${L + 1}`;
+      const t = tierOf(L), into = rungOf(L) % 4, left = 4 - into;
+      $('hud-tier').textContent = climbs() && t < 4 ? `${tierName(L)} · ${left} more to ${TIER_NAMES[t + 1]}` : tierName(L);
+      $('hud-rungs').innerHTML = t < 4 ? [0, 1, 2, 3].map(i => `<i class="${i <= into ? 'on' : ''}"></i>`).join('') : '';
       $('hud-bpm').textContent = bpmAt(Math.max(0, G.v));
     }
   }
@@ -3115,7 +3136,7 @@ function endGame(byChoice) {
   $('res-score').textContent = run.score.toLocaleString();
   $('res-acc').textContent = run.acc + '%';
   $('res-streak').textContent = G.bestStreak;
-  $('res-level').textContent = `${run.level} · ${hoodOf(L)}`;
+  $('res-level').textContent = `${run.level} · ${tierName(L)}`;
   $('res-caught').textContent = G.chase ? `${G.chase.caught}${G.chase.bonus ? ` · +${G.chase.bonus.toLocaleString()}` : ''}` : '0';
   $('res-bpm').textContent = run.bpm + ' BPM';
   $('res-tendency').innerHTML = tendencyText(s.offsets);
@@ -3651,7 +3672,7 @@ function renderBoard() {
     if (r.dev) { const t = document.createElement('span'); t.className = 'devtag'; t.title = 'Developer score'; t.textContent = 'DEV'; nm.append(' ', t); }
     if (r.class_code) avHead(nm, r.class_code, r.sid || r.name);   // avatar head (2026-11-16): class rows only
     const tags = document.createElement('span'); tags.className = 'tags';
-    tags.textContent = [DIFFS[r.diff] ? DIFFS[r.diff].title : '', STYLE_TITLE[r.style] || '', r.instrument && INSTR[r.instrument] ? INSTR[r.instrument].name : CLEF_TITLE[r.clef] || ''].filter(Boolean).join(' · ');
+    tags.textContent = [runTier(r), STYLE_TITLE[r.style] || '', r.instrument && INSTR[r.instrument] ? INSTR[r.instrument].name : CLEF_TITLE[r.clef] || ''].filter(Boolean).join(' · ');
     who.append(nm, tags);
     const det = document.createElement('span'); det.className = 'detail';
     const when = r.at ? new Date(r.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
