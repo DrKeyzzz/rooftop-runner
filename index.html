@@ -1725,6 +1725,7 @@ const maxSig = () => (DIFFS[G.diff].keyed || climbs()) && !rhythmView() ? 5 : is
 const rangeOf = () => isLive() && !G.inst.perc ? liveRange(G.inst, effNow().name) : effNow().range[G.clef];
 
 function pick(weights) {
+  weights = weights.filter(([, w]) => w > 0);           // a missing weight must never freeze the choice
   const tot = weights.reduce((s, [, w]) => s + w, 0);
   let r = Math.random() * tot;
   for (const [k, w] of weights) { if ((r -= w) <= 0) return k; }
@@ -1753,17 +1754,27 @@ function effDiff(L) {
   const name = ORDER[Math.round(e)];
   const range = {};
   for (const c of Object.keys(A.range)) range[c] = f >= .5 ? [Math.min(A.range[c][0], B.range[c][0]), Math.max(A.range[c][1], B.range[c][1])] : A.range[c];
-  return { ...A, w, name, range,
+  return { ...A, w: rungWeights(rungOf(L)), name, range,
     acc: A.acc || (f > .25 && B.acc), sync: A.sync || (f > .5 && B.sync), keyed: DIFFS[G.diff].keyed,
     ties: Math.min(.4, mix('ties') + .02 * over), inTie: Math.min(.3, mix('inTie') + .02 * over),
     chrom: Math.min(.3, CHROM[i] * (1 - f) + CHROM[Math.min(3, i + 1)] * f + .02 * over) };
+}
+// Each rung adds specific new rhythms, so every level looks different (2026-12-16: Julian, "level 5 is still the same").
+// Hard's start (rung 8) and Expert's start (rung 12) hold the same rhythms those difficulties always had.
+const RUNG_ADDS = [['q', 'h', 'w', 'qr'], ['hr'], ['e2'], ['dq'], ['re'], ['dh'], ['s4'], ['tr'], ['es', 'se', 'ds'],
+  ['ses', 'rss'], ['syn', 'edq'], ['qt', 'sds'], ['r16', 'er16', 't16a', 't16b']];
+function rungWeights(rung) {
+  const w = {};
+  RUNG_ADDS.forEach((list, i) => { if (i > rung) return; for (const tk of list) w[tk] = i === rung && i > 0 ? 1.6 : 1; });   // the newest rhythm shows up more
+  w.q = Math.max(3, 6 - rung * .3); w.h = Math.max(1, 3 - rung * .15);   // keep some quarters and halves to breathe w.w = Math.max(.1, 1 - rung * .08); w.qr = .7;
+  return w;
 }
 const effNow = () => G.eff || effDiff(0);
 function barWeights(k) {
   const E = effDiff(levelOfBar(k)), w = { ...E.w };
   if (E.name === 'expert') {
-    if (rhythmView()) { w.q *= .6; w.h *= .5; for (const tk of ['s4', 'ses', 'syn', 'sds', 't16a', 't16b', 'qt', 'rss', 'r16', 'er16']) w[tk] *= 1.3; }
-    else for (const tk of ['t16a', 't16b', 'sds', 'r16', 'er16']) w[tk] *= .5;
+    if (rhythmView()) { w.q *= .6; w.h *= .5; for (const tk of ['s4', 'ses', 'syn', 'sds', 't16a', 't16b', 'qt', 'rss', 'r16', 'er16']) if (tk in w) w[tk] *= 1.3; }
+    else for (const tk of ['t16a', 't16b', 'sds', 'r16', 'er16']) if (tk in w) w[tk] *= .5;   // only rhythms already unlocked on this rung
   }
   // Hard, Rhythm only: quarter-note triplets and sixteenth rests too (tapping is easier than reading pitch)
   if (E.name === 'hard' && rhythmView() && !G.custom) Object.assign(w, { qt: .6, rss: .6, r16: .5, er16: .5 });
