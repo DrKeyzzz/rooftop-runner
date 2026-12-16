@@ -1761,7 +1761,7 @@ function effDiff(L) {
 }
 // Each rung adds specific new rhythms, so every level looks different (2026-12-16: Julian, "level 5 is still the same").
 // Hard's start (rung 8) and Expert's start (rung 12) hold the same rhythms those difficulties always had.
-const RUNG_ADDS = [['q', 'h', 'w', 'qr'], ['hr'], ['e2'], ['dq'], ['re'], ['dh'], ['s4'], ['tr'], ['es', 'se', 'ds'],
+const RUNG_ADDS = [['q', 'h', 'w', 'qr'], ['hr', 'dh'], ['e2'], ['dq'], ['re'], ['s4'], ['es'], ['se', 'tr'], ['ds'],   // dotted halves come early (his note, 2026-12-16)
   ['ses', 'rss'], ['syn', 'edq'], ['qt', 'sds'], ['r16', 'er16', 't16a', 't16b']];
 function rungWeights(rung) {
   const w = {};
