@@ -1650,13 +1650,13 @@ function newRun(o) {
     halves: 6, score: 0, streak: 0, bestStreak: 0, level: 0, topBpm: 0, chase: newChase(),
     held: new Map(), down: new Set(), popups: [], extras: [], banner: null, ouch: -99, nextClick: null, loop: null, clean: 0,
     stats: { cats: {}, pitches: {}, offsets: [], attacks: 0, hits: 0, wrong: 0, miss: 0, extra: 0, early: 0 },
-    gotInput: false, heardCheck: false, silent: 0, warmLeft: !o.demo && !store.get('rooftop:warmed', false) ? 4 : 0, warmExtras: 0,
+    eff: null, gotInput: false, heardCheck: false, silent: 0, warmLeft: !o.demo && !store.get('rooftop:warmed', false) ? 4 : 0, warmExtras: 0,
   });
   if (G.demo) { G.aB = 0; G.aMs = performance.now(); }
   layout();
 }
 const mult = () => Math.min(4, 1 + Math.floor(G.streak / 8));
-const needsHold = () => G.style === 'rhythm' || ((G.style === 'midi' || G.style === 'keys' || (G.style === 'live' && !G.inst.perc)) && !!DIFFS[G.diff].hold);
+const needsHold = () => G.style === 'rhythm' || ((G.style === 'midi' || G.style === 'keys' || (G.style === 'live' && !G.inst.perc)));   // every difficulty (2026-12-16: a tap on a half note was Perfect on Easy)
 /* Every level after the first opens with a one-bar count-in at the new tempo: "1 2 3 4".
    Practice keeps one tempo, so it has no count-in bar. */
 const countBars = () => 1;   // one count-in bar before every new level, in Levels and Practice alike
@@ -1715,7 +1715,7 @@ function levelKey(L) {
 // Live parts sit in the instrument's home key (concert B♭ for band, D for strings); other styles read in C
 const barKey = k => keyedBar(k) ? levelKey(levelOfBar(k)) : isLive() && !G.inst.perc ? G.inst.home : 'C';
 const maxSig = () => DIFFS[G.diff].keyed && !rhythmView() ? 5 : isLive() && !G.inst.perc ? Math.abs(G.inst.sig) : 0;
-const rangeOf = () => isLive() && !G.inst.perc ? liveRange(G.inst, G.diff) : DIFFS[G.diff].range[G.clef];
+const rangeOf = () => isLive() && !G.inst.perc ? liveRange(G.inst, effNow().name) : effNow().range[G.clef];
 
 function pick(weights) {
   const tot = weights.reduce((s, [, w]) => s + w, 0);
@@ -1723,24 +1723,39 @@ function pick(weights) {
   for (const [k, w] of weights) { if ((r -= w) <= 0) return k; }
   return weights[weights.length - 1][0];
 }
-// From Level 7, a few rhythms from the next difficulty up start to appear: rarely at first, a little more each level
-const NEXT_DIFF = { easy: 'medium', medium: 'hard', hard: 'expert' }, PREVIEW_FROM = 6;
+// The music climbs as the levels go up (Levels mode, 2026-12-16: "level 12 and it's still so easy"):
+// every 4 levels it reaches the next difficulty's rhythms, range, leaps and accidentals, blending in between.
+// Easy: Level 5 ≈ Medium, Level 9 ≈ Hard, Level 13 ≈ Expert. Past Expert, more chromatic notes and ties.
+const ORDER = ['easy', 'medium', 'hard', 'expert'], CLIMB_LEVELS = 4;
+const CHROM = [0, .07, .14, .22];   // how often a chromatic note (passing or neighbour, resolving by half step) appears at each difficulty
+function effDiff(L) {
+  const base = ORDER.indexOf(G.diff), climb = G.mode === 'levels' && !G.custom ? Math.max(0, L) / CLIMB_LEVELS : 0;
+  const e = Math.min(3, base + climb), over = Math.max(0, base + climb - 3);
+  const i = Math.floor(e), f = e - i, A = DIFFS[ORDER[i]], B = DIFFS[ORDER[Math.min(3, i + 1)]];
+  const w = {};
+  for (const tk of new Set([...Object.keys(A.w), ...Object.keys(B.w)])) w[tk] = (A.w[tk] || 0) * (1 - f) + (B.w[tk] || 0) * f;
+  const mix = key => (A[key] || 0) * (1 - f) + (B[key] || 0) * f;
+  const name = ORDER[Math.round(e)];
+  const range = {};
+  for (const c of Object.keys(A.range)) range[c] = f >= .5 ? [Math.min(A.range[c][0], B.range[c][0]), Math.max(A.range[c][1], B.range[c][1])] : A.range[c];
+  return { ...A, w, name, range,
+    acc: A.acc || (f > .25 && B.acc), sync: A.sync || (f > .5 && B.sync), keyed: DIFFS[G.diff].keyed,
+    ties: Math.min(.4, mix('ties') + .02 * over), inTie: Math.min(.3, mix('inTie') + .02 * over),
+    chrom: Math.min(.3, CHROM[i] * (1 - f) + CHROM[Math.min(3, i + 1)] * f + .02 * over) };
+}
+const effNow = () => G.eff || effDiff(0);
 function barWeights(k) {
-  const D = DIFFS[G.diff], w = { ...D.w }, L = levelOfBar(k), nx = DIFFS[NEXT_DIFF[G.diff]];
-  if (nx && L >= PREVIEW_FROM) {
-    const share = Math.min(.5, .15 + .07 * (L - PREVIEW_FROM));
-    for (const [tk, v] of Object.entries(nx.w)) if (!(tk in w)) w[tk] = v * share;
-  }
-  if (G.diff === 'expert') {
+  const E = effDiff(levelOfBar(k)), w = { ...E.w };
+  if (E.name === 'expert') {
     if (rhythmView()) { w.q *= .6; w.h *= .5; for (const tk of ['s4', 'ses', 'syn', 'sds', 't16a', 't16b', 'qt', 'rss', 'r16', 'er16']) w[tk] *= 1.3; }
     else for (const tk of ['t16a', 't16b', 'sds', 'r16', 'er16']) w[tk] *= .5;
   }
   // Hard, Rhythm only: quarter-note triplets and sixteenth rests too (tapping is easier than reading pitch)
-  if (G.diff === 'hard' && rhythmView() && !G.custom) Object.assign(w, { qt: .6, rss: .6, r16: .5, er16: .5 });
+  if (E.name === 'hard' && rhythmView() && !G.custom) Object.assign(w, { qt: .6, rss: .6, r16: .5, er16: .5 });
   return w;
 }
 function planBar(k, tieIn) {
-  const D = DIFFS[G.diff], boost = G.drill ? G.drill.tokens : null;
+  const D = effDiff(levelOfBar(k)), boost = G.drill ? G.drill.tokens : null;
   const weights = G.custom ? Object.fromEntries(G.custom.tokens.map(tk => [tk, TOKENS[tk].rest ? .5 : 1])) : barWeights(k);
   for (let tries = 0; tries < 50; tries++) {
     const plan = []; let o = 0, rests = 0, hits = 0;
@@ -1779,7 +1794,8 @@ function withBreath(plan) {
   return keep;
 }
 function nextP(d = 1, key = null) {
-  const [lo, hi] = rangeOf(), M = MOTION[G.diff];
+  const [lo, hi] = rangeOf(), M = MOTION[effNow().name];
+  if (G.lastP != null && (G.lastP < lo || G.lastP > hi)) G.lastP = Math.max(lo, Math.min(hi, G.lastP));   // the range just changed
   if (G.drill && G.drill.ps.length && Math.random() < .35) { const p = G.drill.ps[Math.floor(Math.random() * G.drill.ps.length)]; if (p >= lo && p <= hi) { G.lastLeap = 0; return (G.lastP = p); } }
   let p = G.lastP;
   if (p == null) { G.lastLeap = 0; return (G.lastP = Math.round((lo + hi) / 2)); }
@@ -1823,7 +1839,7 @@ function genBar(k) {
   const tieIn = G.tieCarry; G.tieCarry = null;
   if (bar.count >= 0) { pushBar(bar); return; }          // count-in bar: no music, just the count
   if (bar.keyChange) { G.resolveTo = 0; bar.notes.push(makeNote(bar, 0, 4, true)); pushBar(bar); return; }
-  const D = DIFFS[G.diff], key = KEY_BY_ID[bar.key], keyed = keyedBar(k), accState = {};
+  const D = G.eff = effDiff(levelOfBar(k)), key = KEY_BY_ID[bar.key], keyed = keyedBar(k), accState = {};
   const pitched = (o, d) => {
     const n = makeNote(bar, o, d);
     const p = nextP(d, key), dia = BOTTOM[G.clef] + p;
@@ -2031,7 +2047,7 @@ const shownP = p => rhythmView() ? 4 : p;
 function minPpb() {
   if (!G.diff) return 4.6;
   const fine = G.custom && G.custom.tokens.some(tk => TOKENS[tk].items.some(([d]) => d < .5));
-  return DIFFS[G.diff].keyed || fine ? 7.2 : 4.6;
+  return DIFFS[G.diff].keyed || fine || G.mode === 'levels' ? 7.2 : 4.6;   // Levels runs climb into sixteenths, so leave room
 }
 // the height the playfield may use while playing: the window minus the scoreboard above and the controls below
 function playH() {
